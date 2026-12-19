@@ -1,0 +1,38 @@
+# cidr
+
+Inspect IPv4/IPv6 CIDR blocks and check whether an IP belongs to them.
+
+## Usage
+
+```powershell
+cidr 192.168.1.0/24
+cidr 10.0.0.42/8
+cidr 2001:db8::/32
+
+# Membership check (prints "<cidr>\t<true|false>")
+cidr -contains 192.168.1.42 192.168.1.0/24
+cidr -contains 10.0.0.5 192.168.1.0/24 10.0.0.0/8
+
+# Stdin
+"192.168.1.0/24" | cidr
+
+# JSON / version
+cidr -json 192.168.1.0/24
+cidr -version
+```
+
+Flags:
+
+- `-contains <ip>`: check whether each CIDR contains `<ip>` (exit `0` if matched, `1` if none match, `2` on error)
+- `-json`: print output as a JSON array
+- `-version`: print version
+
+## Test
+
+```powershell
+go test ./...
+```
+
+## License
+
+[MIT](LICENSE)

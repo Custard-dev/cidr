@@ -1,0 +1,192 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestRunInspect(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"192.168.1.0/24"}, nil, &stdout, &stderr, false)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"cidr:       192.168.1.0/24",
+		"network:    192.168.1.0",
+		"broadcast:  192.168.1.255",
+		"netmask:    255.255.255.0",
+		"range:      192.168.1.1 - 192.168.1.254",
+		"total:      256",
+		"usable:     254",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestRunInspectIPv6OmitsUsable(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"2001:db8::/32"}, nil, &stdout, &stderr, false)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	if strings.Contains(out, "usable:") {
+		t.Errorf("ipv6 text output should omit usable:\n%s", out)
+	}
+	if !strings.Contains(out, "total:") {
+		t.Errorf("ipv6 text output missing total:\n%s", out)
+	}
+}
+
+func TestRunInspectMixedValidAndInvalid(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"10.0.0.0/8", "bad-cidr"}, nil, &stdout, &stderr, false)
+	if code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+	if !strings.Contains(stdout.String(), "10.0.0.0/8") {
+		t.Errorf("expected valid CIDR in stdout, got %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "bad-cidr") {
+		t.Errorf("expected invalid CIDR in stderr, got %q", stderr.String())
+	}
+}
+
+func TestRunJSONAndPipe(t *testing.T) {
+	stdin := strings.NewReader("10.0.0.0/8\n\n2001:db8::/32\n")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-json"}, stdin, &stdout, &stderr, true)
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %s", code, stderr.String())
+	}
+	var got []cidrInfo
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("invalid json: %v\n%s", err, stdout.String())
+	}
+	if len(got) != 2 {
+		t.Fatalf("len = %d, want 2", len(got))
+	}
+	if got[0].CIDR != "10.0.0.0/8" || got[1].CIDR != "2001:db8::/32" {
+		t.Fatalf("unexpected cidrs: %+v", got)
+	}
+	if got[1].Broadcast != "" || got[1].Netmask != "" || got[1].Usable != "" {
+		t.Fatalf("ipv6 should omit broadcast/netmask/usable: %+v", got[1])
+	}
+}
+
+func TestRunContains(t *testing.T) {
+	t.Run("single match", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-contains", "192.168.1.42", "192.168.1.0/24"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		want := "192.168.1.0/24\ttrue\n"
+		if stdout.String() != want {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("single miss", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-contains", "10.0.0.1", "192.168.1.0/24"}, nil, &stdout, &stderr, false)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		want := "192.168.1.0/24\tfalse\n"
+		if stdout.String() != want {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("multiple cidrs", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-contains", "10.0.0.5", "192.168.1.0/24", "10.0.0.0/8"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		want := "192.168.1.0/24\tfalse\n10.0.0.0/8\ttrue\n"
+		if stdout.String() != want {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("family mismatch", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-contains", "2001:db8::1", "192.168.1.0/24"}, nil, &stdout, &stderr, false)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		want := "192.168.1.0/24\tfalse\n"
+		if stdout.String() != want {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("json output", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-contains", "192.168.1.42", "-json", "192.168.1.0/24"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		var got []containsResult
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("invalid json: %v\n%s", err, stdout.String())
+		}
+		if len(got) != 1 || !got[0].Contains || got[0].CIDR != "192.168.1.0/24" || got[0].IP != "192.168.1.42" {
+			t.Fatalf("unexpected json: %+v", got)
+		}
+	})
+
+	t.Run("mixed valid and invalid cidr returns 2", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-contains", "192.168.1.42", "192.168.1.0/24", "bad"}, nil, &stdout, &stderr, false)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+		if stdout.String() != "192.168.1.0/24\ttrue\n" {
+			t.Fatalf("stdout = %q", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "bad") {
+			t.Fatalf("stderr = %q", stderr.String())
+		}
+	})
+
+	t.Run("invalid ip", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-contains", "bad", "192.168.1.0/24"}, nil, &stdout, &stderr, false)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+	})
+}
+
+func TestRunNoArgs(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run(nil, nil, &stdout, &stderr, false); code != 2 {
+		t.Fatalf("no args code = %d, want 2", code)
+	}
+}
+
+func TestRunVersion(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-version"}, nil, &stdout, &stderr, false); code != 0 {
+		t.Fatalf("-version code = %d, stderr = %s", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) == "" {
+		t.Fatalf("-version printed empty string")
+	}
+}
+
+func TestRunHelp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-h"}, nil, &stdout, &stderr, false); code != 0 {
+		t.Fatalf("-h code = %d, want 0", code)
+	}
+}
