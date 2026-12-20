@@ -55,6 +55,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 
 	containsFlag := fs.String("contains", "", "check if CIDR contains this IP address")
 	overlapsFlag := fs.String("overlaps", "", "check if CIDR overlaps with this CIDR")
+	splitFlag := fs.Int("split", -1, "split CIDR into subnets of this prefix length")
 	asJSON := fs.Bool("json", false, "print output as JSON array")
 	showVersion := fs.Bool("version", false, "print version")
 
@@ -70,8 +71,29 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 		return 0
 	}
 
-	if *containsFlag != "" && *overlapsFlag != "" {
-		fmt.Fprintln(stderr, "cidr: -contains and -overlaps cannot be used together")
+	splitSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "split" {
+			splitSet = true
+		}
+	})
+
+	var modes []string
+	if *containsFlag != "" {
+		modes = append(modes, "-contains")
+	}
+	if *overlapsFlag != "" {
+		modes = append(modes, "-overlaps")
+	}
+	if splitSet {
+		modes = append(modes, "-split")
+	}
+	if len(modes) > 1 {
+		if len(modes) == 2 {
+			fmt.Fprintf(stderr, "cidr: %s and %s cannot be used together\n", modes[0], modes[1])
+		} else {
+			fmt.Fprintf(stderr, "cidr: %s, %s, and %s cannot be used together\n", modes[0], modes[1], modes[2])
+		}
 		return 2
 	}
 
@@ -93,7 +115,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 	}
 
 	if len(inputs) == 0 {
-		fmt.Fprintln(stderr, "usage: cidr [-contains ip | -overlaps cidr] [-json] [-version] <cidr>...")
+		fmt.Fprintln(stderr, "usage: cidr [-contains ip | -overlaps cidr | -split prefixlen] [-json] [-version] <cidr>...")
 		return 2
 	}
 
@@ -103,6 +125,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 
 	if *overlapsFlag != "" {
 		return runOverlaps(inputs, *overlapsFlag, stdout, stderr, *asJSON)
+	}
+
+	if splitSet {
+		return runSplit(inputs, *splitFlag, stdout, stderr, *asJSON)
 	}
 
 	infos := make([]cidrInfo, 0, len(inputs))
@@ -198,6 +224,47 @@ func runMatch(inputs []string, stdout, stderr io.Writer, asJSON bool, fn func(ne
 	}
 	if !anyMatch {
 		return 1
+	}
+	return 0
+}
+
+func runSplit(inputs []string, targetBits int, stdout, stderr io.Writer, asJSON bool) int {
+	var all []string
+	anyErr := false
+
+	for _, in := range inputs {
+		p, err := parseCIDR(in)
+		if err != nil {
+			fmt.Fprintf(stderr, "cidr: %v\n", err)
+			anyErr = true
+			continue
+		}
+		subnets, err := splitCIDR(p, targetBits)
+		if err != nil {
+			fmt.Fprintf(stderr, "cidr: %v\n", err)
+			anyErr = true
+			continue
+		}
+		if asJSON {
+			for _, s := range subnets {
+				all = append(all, s.String())
+			}
+		} else {
+			for _, s := range subnets {
+				fmt.Fprintln(stdout, s.String())
+			}
+		}
+	}
+
+	if asJSON && len(all) > 0 {
+		if err := json.NewEncoder(stdout).Encode(all); err != nil {
+			fmt.Fprintf(stderr, "cidr: %v\n", err)
+			return 2
+		}
+	}
+
+	if anyErr {
+		return 2
 	}
 	return 0
 }

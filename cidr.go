@@ -98,3 +98,28 @@ func ipv4Mask(bits int) netip.Addr {
 	binary.BigEndian.PutUint32(b[:], mask)
 	return netip.AddrFrom4(b)
 }
+
+const maxSplitBits = 16
+
+func splitCIDR(p netip.Prefix, targetBits int) ([]netip.Prefix, error) {
+	p = p.Masked()
+	maxBits := p.Addr().BitLen()
+	if targetBits < p.Bits() || targetBits > maxBits {
+		return nil, fmt.Errorf("cannot split %s into /%d (must be between %d and %d)", p, targetBits, p.Bits(), maxBits)
+	}
+	diff := targetBits - p.Bits()
+	if diff > maxSplitBits {
+		return nil, fmt.Errorf("splitting %s into /%d produces too many subnets (max %d)", p, targetBits, 1<<maxSplitBits)
+	}
+
+	count := 1 << diff
+	out := make([]netip.Prefix, 0, count)
+	cur := netip.PrefixFrom(p.Addr(), targetBits)
+	for i := 0; i < count; i++ {
+		out = append(out, cur)
+		if i+1 < count {
+			cur = netip.PrefixFrom(lastAddr(cur).Next(), targetBits)
+		}
+	}
+	return out, nil
+}

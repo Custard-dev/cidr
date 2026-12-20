@@ -271,8 +271,107 @@ func TestRunOverlaps(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("code = %d, want 2", code)
 		}
-		if !strings.Contains(stderr.String(), "cannot be used together") {
+		want := "cidr: -contains and -overlaps cannot be used together\n"
+		if stderr.String() != want {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
+	})
+}
+
+func TestRunSplit(t *testing.T) {
+	t.Run("ipv4 split /24 into /26", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-split", "26", "192.168.1.0/24"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		want := "192.168.1.0/26\n192.168.1.64/26\n192.168.1.128/26\n192.168.1.192/26\n"
+		if stdout.String() != want {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("same prefix length returns masked input", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-split", "24", "192.168.1.42/24"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		if stdout.String() != "192.168.1.0/24\n" {
+			t.Fatalf("stdout = %q", stdout.String())
+		}
+	})
+
+	t.Run("ipv4 /31 into /32 near max address", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-split", "32", "255.255.255.254/31"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		want := "255.255.255.254/32\n255.255.255.255/32\n"
+		if stdout.String() != want {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("ipv6 split /32 into /34", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-split", "34", "2001:db8::/32"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		want := "2001:db8::/34\n2001:db8:4000::/34\n2001:db8:8000::/34\n2001:db8:c000::/34\n"
+		if stdout.String() != want {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("json output", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-split", "25", "-json", "192.168.1.0/24"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		var got []string
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("invalid json: %v\n%s", err, stdout.String())
+		}
+		if len(got) != 2 || got[0] != "192.168.1.0/25" || got[1] != "192.168.1.128/25" {
+			t.Fatalf("unexpected json: %+v", got)
+		}
+	})
+
+	t.Run("invalid target prefix length", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"-split", "16", "192.168.1.0/24"}, nil, &stdout, &stderr, false); code != 2 {
+			t.Fatalf("smaller prefix code = %d, want 2", code)
+		}
+		stderr.Reset()
+		if code := run([]string{"-split", "33", "192.168.1.0/24"}, nil, &stdout, &stderr, false); code != 2 {
+			t.Fatalf("overflow prefix code = %d, want 2", code)
+		}
+	})
+
+	t.Run("too many subnets", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-split", "25", "10.0.0.0/8"}, nil, &stdout, &stderr, false)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+		if !strings.Contains(stderr.String(), "too many subnets") {
 			t.Fatalf("stderr = %q", stderr.String())
+		}
+	})
+
+	t.Run("mutually exclusive with contains", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-split", "26", "-contains", "192.168.1.1"}, nil, &stdout, &stderr, false)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+		want := "cidr: -contains and -split cannot be used together\n"
+		if stderr.String() != want {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 		}
 	})
 }
