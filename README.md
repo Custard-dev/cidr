@@ -2,6 +2,22 @@
 
 Inspect IPv4/IPv6 CIDR blocks and check whether an IP belongs to them.
 
+## Install
+
+```powershell
+go install github.com/Custard-dev/cidr@latest
+```
+
+Prebuilt binaries are on [Releases](https://github.com/Custard-dev/cidr/releases).
+
+Or build from source:
+
+```powershell
+git clone https://github.com/Custard-dev/cidr.git
+cd cidr
+go build .
+```
+
 ## Usage
 
 ```powershell
