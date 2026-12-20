@@ -29,6 +29,10 @@ cidr 2001:db8::/32
 cidr -contains 192.168.1.42 192.168.1.0/24
 cidr -contains 10.0.0.5 192.168.1.0/24 10.0.0.0/8
 
+# Overlap check (prints "<cidr>\t<true|false>")
+cidr -overlaps 192.168.1.128/25 192.168.1.0/24
+cidr -overlaps 10.0.1.0/24 192.168.1.0/24 10.0.0.0/8
+
 # Stdin
 "192.168.1.0/24" | cidr
 
@@ -40,6 +44,7 @@ cidr -version
 Flags:
 
 - `-contains <ip>`: check whether each CIDR contains `<ip>` (exit `0` if matched, `1` if none match, `2` on error)
+- `-overlaps <cidr>`: check whether each CIDR overlaps with `<cidr>` (exit `0` if matched, `1` if none match, `2` on error)
 - `-json`: print output as a JSON array
 - `-version`: print version
 

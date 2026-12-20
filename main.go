@@ -43,11 +43,18 @@ type containsResult struct {
 	Contains bool   `json:"contains"`
 }
 
+type overlapsResult struct {
+	CIDR     string `json:"cidr"`
+	Target   string `json:"target"`
+	Overlaps bool   `json:"overlaps"`
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) int {
 	fs := flag.NewFlagSet("cidr", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	containsFlag := fs.String("contains", "", "check if CIDR contains this IP address")
+	overlapsFlag := fs.String("overlaps", "", "check if CIDR overlaps with this CIDR")
 	asJSON := fs.Bool("json", false, "print output as JSON array")
 	showVersion := fs.Bool("version", false, "print version")
 
@@ -61,6 +68,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 	if *showVersion {
 		fmt.Fprintln(stdout, resolveVersion())
 		return 0
+	}
+
+	if *containsFlag != "" && *overlapsFlag != "" {
+		fmt.Fprintln(stderr, "cidr: -contains and -overlaps cannot be used together")
+		return 2
 	}
 
 	var inputs []string
@@ -81,12 +93,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 	}
 
 	if len(inputs) == 0 {
-		fmt.Fprintln(stderr, "usage: cidr [-contains ip] [-json] [-version] <cidr>...")
+		fmt.Fprintln(stderr, "usage: cidr [-contains ip | -overlaps cidr] [-json] [-version] <cidr>...")
 		return 2
 	}
 
 	if *containsFlag != "" {
 		return runContains(inputs, *containsFlag, stdout, stderr, *asJSON)
+	}
+
+	if *overlapsFlag != "" {
+		return runOverlaps(inputs, *overlapsFlag, stdout, stderr, *asJSON)
 	}
 
 	infos := make([]cidrInfo, 0, len(inputs))
@@ -117,7 +133,38 @@ func runContains(inputs []string, rawIP string, stdout, stderr io.Writer, asJSON
 		return 2
 	}
 
-	results := make([]containsResult, 0, len(inputs))
+	return runMatch(inputs, stdout, stderr, asJSON, func(p netip.Prefix) (bool, any) {
+		match := p.Contains(ip)
+		return match, containsResult{
+			CIDR:     p.String(),
+			IP:       ip.String(),
+			Contains: match,
+		}
+	})
+}
+
+func runOverlaps(inputs []string, rawTarget string, stdout, stderr io.Writer, asJSON bool) int {
+	target, err := parseCIDR(rawTarget)
+	if err != nil {
+		fmt.Fprintf(stderr, "cidr: %v\n", err)
+		return 2
+	}
+
+	return runMatch(inputs, stdout, stderr, asJSON, func(p netip.Prefix) (bool, any) {
+		match := p.Overlaps(target)
+		return match, overlapsResult{
+			CIDR:     p.String(),
+			Target:   target.String(),
+			Overlaps: match,
+		}
+	})
+}
+
+func runMatch(inputs []string, stdout, stderr io.Writer, asJSON bool, fn func(netip.Prefix) (bool, any)) int {
+	var rows []any
+	if asJSON {
+		rows = make([]any, 0, len(inputs))
+	}
 	anyErr := false
 	anyMatch := false
 
@@ -128,27 +175,21 @@ func runContains(inputs []string, rawIP string, stdout, stderr io.Writer, asJSON
 			anyErr = true
 			continue
 		}
-		match := p.Contains(ip)
+		match, row := fn(p)
 		if match {
 			anyMatch = true
 		}
-		results = append(results, containsResult{
-			CIDR:     p.String(),
-			IP:       ip.String(),
-			Contains: match,
-		})
+		if asJSON {
+			rows = append(rows, row)
+		} else {
+			fmt.Fprintf(stdout, "%s\t%t\n", p.String(), match)
+		}
 	}
 
-	if len(results) > 0 {
-		if asJSON {
-			if err := json.NewEncoder(stdout).Encode(results); err != nil {
-				fmt.Fprintf(stderr, "cidr: %v\n", err)
-				return 2
-			}
-		} else {
-			for _, r := range results {
-				fmt.Fprintf(stdout, "%s\t%t\n", r.CIDR, r.Contains)
-			}
+	if asJSON && len(rows) > 0 {
+		if err := json.NewEncoder(stdout).Encode(rows); err != nil {
+			fmt.Fprintf(stderr, "cidr: %v\n", err)
+			return 2
 		}
 	}
 
