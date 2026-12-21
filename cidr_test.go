@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"net/netip"
+	"slices"
+	"testing"
+)
 
 func TestInspect(t *testing.T) {
 	tests := []struct {
@@ -150,5 +154,87 @@ func TestInspectErrors(t *testing.T) {
 		if _, err := inspect(in); err == nil {
 			t.Errorf("inspect(%q) expected error, got nil", in)
 		}
+	}
+}
+
+func TestMergeCIDRs(t *testing.T) {
+	mustParse := func(ss ...string) []netip.Prefix {
+		out := make([]netip.Prefix, len(ss))
+		for i, s := range ss {
+			p, err := netip.ParsePrefix(s)
+			if err != nil {
+				t.Fatalf("ParsePrefix(%q): %v", s, err)
+			}
+			out[i] = p
+		}
+		return out
+	}
+	toStrings := func(ps []netip.Prefix) []string {
+		out := make([]string, len(ps))
+		for i, p := range ps {
+			out[i] = p.String()
+		}
+		return out
+	}
+
+	tests := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{
+			name: "empty",
+			in:   nil,
+			want: []string{},
+		},
+		{
+			name: "single unmasked",
+			in:   []string{"192.168.1.42/24"},
+			want: []string{"192.168.1.0/24"},
+		},
+		{
+			name: "adjacent pair",
+			in:   []string{"192.168.1.0/24", "192.168.0.0/24"},
+			want: []string{"192.168.0.0/23"},
+		},
+		{
+			name: "multi-step merge",
+			in:   []string{"192.168.0.0/24", "192.168.1.128/25", "192.168.1.0/25"},
+			want: []string{"192.168.0.0/23"},
+		},
+		{
+			name: "duplicates and contained",
+			in:   []string{"10.0.0.0/25", "10.0.0.0/24", "10.0.0.128/25", "10.0.0.0/24"},
+			want: []string{"10.0.0.0/24"},
+		},
+		{
+			name: "non-aligned adjacent stay separate",
+			in:   []string{"192.168.1.0/24", "192.168.2.0/24"},
+			want: []string{"192.168.1.0/24", "192.168.2.0/24"},
+		},
+		{
+			name: "full ipv4 /0",
+			in:   []string{"0.0.0.0/1", "128.0.0.0/1"},
+			want: []string{"0.0.0.0/0"},
+		},
+		{
+			name: "ipv6 collapse",
+			in:   []string{"2001:db8:1::/48", "2001:db8::/48"},
+			want: []string{"2001:db8::/47"},
+		},
+		{
+			name: "mixed ipv4 and ipv6",
+			in:   []string{"2001:db8:1::/48", "10.0.1.0/24", "2001:db8::/48", "10.0.0.0/24"},
+			want: []string{"10.0.0.0/23", "2001:db8::/47"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := toStrings(mergeCIDRs(mustParse(tc.in...)))
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("mergeCIDRs(%v) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
 	}
 }

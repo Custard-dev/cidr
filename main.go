@@ -56,6 +56,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 	containsFlag := fs.String("contains", "", "check if CIDR contains this IP address")
 	overlapsFlag := fs.String("overlaps", "", "check if CIDR overlaps with this CIDR")
 	splitFlag := fs.Int("split", -1, "split CIDR into subnets of this prefix length")
+	mergeFlag := fs.Bool("merge", false, "merge overlapping or adjacent CIDRs")
 	asJSON := fs.Bool("json", false, "print output as JSON array")
 	showVersion := fs.Bool("version", false, "print version")
 
@@ -88,11 +89,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 	if splitSet {
 		modes = append(modes, "-split")
 	}
+	if *mergeFlag {
+		modes = append(modes, "-merge")
+	}
 	if len(modes) > 1 {
 		if len(modes) == 2 {
 			fmt.Fprintf(stderr, "cidr: %s and %s cannot be used together\n", modes[0], modes[1])
 		} else {
-			fmt.Fprintf(stderr, "cidr: %s, %s, and %s cannot be used together\n", modes[0], modes[1], modes[2])
+			fmt.Fprintf(stderr, "cidr: %s, and %s cannot be used together\n", strings.Join(modes[:len(modes)-1], ", "), modes[len(modes)-1])
 		}
 		return 2
 	}
@@ -115,7 +119,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 	}
 
 	if len(inputs) == 0 {
-		fmt.Fprintln(stderr, "usage: cidr [-contains ip | -overlaps cidr | -split prefixlen] [-json] [-version] <cidr>...")
+		fmt.Fprintln(stderr, "usage: cidr [-contains ip | -overlaps cidr | -split prefixlen | -merge] [-json] [-version] <cidr>...")
 		return 2
 	}
 
@@ -129,6 +133,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, piped bool) i
 
 	if splitSet {
 		return runSplit(inputs, *splitFlag, stdout, stderr, *asJSON)
+	}
+
+	if *mergeFlag {
+		return runMerge(inputs, stdout, stderr, *asJSON)
 	}
 
 	infos := make([]cidrInfo, 0, len(inputs))
@@ -260,6 +268,44 @@ func runSplit(inputs []string, targetBits int, stdout, stderr io.Writer, asJSON 
 		if err := json.NewEncoder(stdout).Encode(all); err != nil {
 			fmt.Fprintf(stderr, "cidr: %v\n", err)
 			return 2
+		}
+	}
+
+	if anyErr {
+		return 2
+	}
+	return 0
+}
+
+func runMerge(inputs []string, stdout, stderr io.Writer, asJSON bool) int {
+	prefixes := make([]netip.Prefix, 0, len(inputs))
+	anyErr := false
+
+	for _, in := range inputs {
+		p, err := parseCIDR(in)
+		if err != nil {
+			fmt.Fprintf(stderr, "cidr: %v\n", err)
+			anyErr = true
+			continue
+		}
+		prefixes = append(prefixes, p)
+	}
+
+	merged := mergeCIDRs(prefixes)
+	if len(merged) > 0 {
+		if asJSON {
+			out := make([]string, len(merged))
+			for i, p := range merged {
+				out[i] = p.String()
+			}
+			if err := json.NewEncoder(stdout).Encode(out); err != nil {
+				fmt.Fprintf(stderr, "cidr: %v\n", err)
+				return 2
+			}
+		} else {
+			for _, p := range merged {
+				fmt.Fprintln(stdout, p.String())
+			}
 		}
 	}
 

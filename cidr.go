@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -122,4 +123,51 @@ func splitCIDR(p netip.Prefix, targetBits int) ([]netip.Prefix, error) {
 		}
 	}
 	return out, nil
+}
+
+func mergeCIDRs(prefixes []netip.Prefix) []netip.Prefix {
+	var v4, v6 []netip.Prefix
+	for _, p := range prefixes {
+		p = p.Masked()
+		if p.Addr().Is4() {
+			v4 = append(v4, p)
+		} else {
+			v6 = append(v6, p)
+		}
+	}
+	return append(mergeFamily(v4), mergeFamily(v6)...)
+}
+
+func mergeFamily(prefixes []netip.Prefix) []netip.Prefix {
+	if len(prefixes) == 0 {
+		return nil
+	}
+	slices.SortFunc(prefixes, func(a, b netip.Prefix) int {
+		if c := a.Addr().Compare(b.Addr()); c != 0 {
+			return c
+		}
+		return a.Bits() - b.Bits()
+	})
+
+	out := make([]netip.Prefix, 0, len(prefixes))
+	for _, p := range prefixes {
+		if len(out) > 0 && out[len(out)-1].Overlaps(p) {
+			continue
+		}
+		out = append(out, p)
+		for len(out) >= 2 && areSiblings(out[len(out)-2], out[len(out)-1]) {
+			left := out[len(out)-2]
+			out = out[:len(out)-1]
+			out[len(out)-1] = netip.PrefixFrom(left.Addr(), left.Bits()-1)
+		}
+	}
+	return out
+}
+
+func areSiblings(a, b netip.Prefix) bool {
+	if a.Bits() != b.Bits() || a.Bits() == 0 {
+		return false
+	}
+	parent := netip.PrefixFrom(a.Addr(), a.Bits()-1).Masked()
+	return parent.Addr() == a.Addr() && parent.Contains(b.Addr())
 }

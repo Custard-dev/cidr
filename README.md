@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Custard-dev/cidr/actions/workflows/ci.yml/badge.svg)](https://github.com/Custard-dev/cidr/actions/workflows/ci.yml)
 
-Inspect, test membership/overlap, and split IPv4/IPv6 CIDR blocks.
+Inspect, test membership/overlap, split, and merge IPv4/IPv6 CIDR blocks.
 
 ## Install
 
@@ -38,6 +38,9 @@ cidr -overlaps 10.0.1.0/24 192.168.1.0/24 10.0.0.0/8
 # Split into smaller subnets
 cidr -split 26 192.168.1.0/24
 
+# Merge overlapping or adjacent CIDRs
+cidr -merge 192.168.0.0/24 192.168.1.0/24
+
 # Stdin
 "192.168.1.0/24" | cidr
 
@@ -51,6 +54,7 @@ Flags:
 - `-contains <ip>`: check whether each CIDR contains `<ip>` (exit `0` if matched, `1` if none match, `2` on error)
 - `-overlaps <cidr>`: check whether each CIDR overlaps with `<cidr>` (exit `0` if matched, `1` if none match, `2` on error)
 - `-split <prefixlen>`: split each CIDR into subnets of `/<prefixlen>` (max `65536` subnets per CIDR)
+- `-merge`: merge overlapping or adjacent CIDRs
 - `-json`: print output as a JSON array
 - `-version`: print version
 

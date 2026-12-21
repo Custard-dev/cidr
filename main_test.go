@@ -376,6 +376,62 @@ func TestRunSplit(t *testing.T) {
 	})
 }
 
+func TestRunMerge(t *testing.T) {
+	t.Run("adjacent ipv4", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-merge", "192.168.1.0/24", "192.168.0.0/24"}, nil, &stdout, &stderr, false)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		want := "192.168.0.0/23\n"
+		if stdout.String() != want {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("stdin and json", func(t *testing.T) {
+		stdin := strings.NewReader("10.0.1.0/24\n10.0.0.0/24\n2001:db8:1::/48\n2001:db8::/48\n")
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-merge", "-json"}, stdin, &stdout, &stderr, true)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+		}
+		var got []string
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("invalid json: %v\n%s", err, stdout.String())
+		}
+		if len(got) != 2 || got[0] != "10.0.0.0/23" || got[1] != "2001:db8::/47" {
+			t.Fatalf("unexpected json: %+v", got)
+		}
+	})
+
+	t.Run("mixed valid and invalid returns 2", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-merge", "192.168.0.0/25", "bad", "192.168.0.128/25"}, nil, &stdout, &stderr, false)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+		if stdout.String() != "192.168.0.0/24\n" {
+			t.Fatalf("stdout = %q", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "bad") {
+			t.Fatalf("stderr = %q", stderr.String())
+		}
+	})
+
+	t.Run("mutually exclusive with split", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-merge", "-split", "26", "192.168.1.0/24"}, nil, &stdout, &stderr, false)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+		want := "cidr: -split and -merge cannot be used together\n"
+		if stderr.String() != want {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
+	})
+}
+
 func TestRunNoArgs(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run(nil, nil, &stdout, &stderr, false); code != 2 {
